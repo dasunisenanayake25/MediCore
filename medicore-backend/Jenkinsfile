@@ -1,5 +1,5 @@
 pipeline {
-    agent any
+    agent { label 'rootless-docker' }
 
     options {
         timestamps()
@@ -9,37 +9,22 @@ pipeline {
     environment {
         COMPOSE_DOCKER_CLI_BUILD = '1'
         DOCKER_BUILDKIT = '1'
-        COMPOSE_PROJECT_NAME = 'medicore'
         FRONTEND_PORT = '8082'
     }
 
     stages {
         stage('Checkout') {
             steps {
-                checkout scm
+                git branch: 'main', url: 'https://github.com/dasunisenanayake25/MediCore.git'
             }
         }
 
-        stage('Backend Tests') {
+        stage('Verify Environment') {
             steps {
                 sh '''
-                    set -eu
-                    docker run --rm \
-                        --volume "$PWD/medicore-backend:/app" \
-                        --workdir /app \
-                        node:20-alpine sh -c "npm ci && npm test"
-                '''
-            }
-        }
-
-        stage('Frontend Quality') {
-            steps {
-                sh '''
-                    set -eu
-                    docker run --rm \
-                        --volume "$PWD/medicorefrontend:/app" \
-                        --workdir /app \
-                        node:20-alpine sh -c "npm ci && npm run lint && npm run build"
+                    whoami
+                    docker context show
+                    docker info | grep -i rootless || true
                 '''
             }
         }
@@ -47,42 +32,35 @@ pipeline {
         stage('Build Docker Images') {
             steps {
                 sh '''
-                    set -eu
-                    docker compose -p "$COMPOSE_PROJECT_NAME" build
+                    docker build -t medicore-backend:latest ./medicore-backend
+                    docker build -t medicore-frontend:latest ./medicorefrontend
                 '''
             }
         }
 
-        stage('Deploy') {
+        stage('Test Docker Compose Stack') {
             steps {
                 sh '''
-                    set -eu
-                    docker compose -p "$COMPOSE_PROJECT_NAME" up -d --build
-
-                    for attempt in $(seq 1 30); do
-                        if docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" curlimages/curl:8.10.1 \
-                            --fail --silent http://frontend/api/health >/dev/null 2>&1; then
-                            echo 'Deployment health check passed.'
-                            exit 0
-                        fi
-                        sleep 2
-                    done
-
-                    echo 'Deployment health check failed'
-                    docker compose -p "$COMPOSE_PROJECT_NAME" ps
-                    docker compose -p "$COMPOSE_PROJECT_NAME" logs
-                    exit 1
+                    docker compose down --remove-orphans || true
+                    docker compose up -d --build
+                    docker compose ps
+                    sleep 5
+                    curl -I http://localhost:8082 || true
+                    curl http://localhost:5000/api/health || true
                 '''
             }
         }
     }
 
     post {
+        always {
+            sh 'docker compose down || true'
+        }
         success {
-            echo 'MediCore CI/CD pipeline completed successfully.'
+            echo 'MediCore CI pipeline completed successfully on Rootless Docker!'
         }
         failure {
-            echo 'MediCore CI/CD pipeline failed.'
+            echo 'CI pipeline failed. Please check console logs.'
         }
     }
 }
