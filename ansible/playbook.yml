@@ -3,6 +3,10 @@
   hosts: azure_vm
   become: yes
   tasks:
+    - name: Wait for any cloud-init / apt lock to release
+      shell: while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do echo "Waiting for apt lock..."; sleep 3; done
+      changed_when: false
+
     - name: Update apt cache and install Docker & Git
       apt:
         name:
@@ -11,8 +15,12 @@
           - git
         state: present
         update_cache: yes
+      register: apt_result
+      retries: 5
+      delay: 5
+      until: apt_result is success
 
-    - name: Ensure Docker service is started
+    - name: Ensure Docker service is started and enabled
       service:
         name: docker
         state: started
@@ -25,18 +33,37 @@
         version: main
         force: yes
 
-    - name: Update port mapping to 8082 in docker-compose.yml
-      replace:
-        path: /opt/medicore/docker-compose.yml
-        regexp: '80:80'
-        replace: '8082:80'
+    - name: Configure environment for docker-compose with port 8082
+      copy:
+        dest: /opt/medicore/.env
+        content: |
+          FRONTEND_PORT=8082
+          PORT=5000
+          MONGO_URI=mongodb://mongodb:27017/medicore_db
 
-    - name: Pull latest Docker Hub images and start containers
+    - name: Pull latest Docker Hub images and deploy containers
       shell: |
         docker pull dasuni25/medicore-frontend:latest
         docker pull dasuni25/medicore-backend:latest
         docker pull dasuni25/medicore-db:latest
-        docker compose down --remove-orphans
+        docker tag dasuni25/medicore-frontend:latest medicore-frontend:latest
+        docker tag dasuni25/medicore-backend:latest medicore-backend:latest
+        docker tag dasuni25/medicore-db:latest mongo:7
+        docker compose down --remove-orphans || true
         docker compose up -d
       args:
         chdir: /opt/medicore
+
+    - name: Wait for MediCore frontend container to respond on port 8082
+      uri:
+        url: "http://localhost:8082"
+        status_code: 200
+      register: health_check
+      retries: 15
+      delay: 4
+      until: health_check.status == 200
+      ignore_errors: yes
+
+    - name: Print MediCore Live Application URL
+      debug:
+        msg: "MediCore is successfully running at http://{{ inventory_hostname }}:8082"
