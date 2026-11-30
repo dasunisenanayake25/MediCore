@@ -17,7 +17,7 @@ variable "ssh_public_key" {
 
 resource "azurerm_resource_group" "rg" {
   name     = "medicore-cd-rg"
-  location = "Southeast Asia"
+  location = "eastasia"
 }
 
 resource "azurerm_virtual_network" "vnet" {
