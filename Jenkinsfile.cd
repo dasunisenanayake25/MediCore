@@ -1,0 +1,58 @@
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+    }
+
+    environment {
+        ARM_SUBSCRIPTION_ID = credentials('ARM_SUBSCRIPTION_ID')
+        ARM_CLIENT_ID       = credentials('ARM_CLIENT_ID')
+        ARM_CLIENT_SECRET   = credentials('ARM_CLIENT_SECRET')
+        ARM_TENANT_ID       = credentials('ARM_TENANT_ID')
+        ANSIBLE_HOST_KEY_CHECKING = 'False'
+    }
+
+    stages {
+        stage('Checkout Code') {
+            steps {
+                git branch: 'main', url: 'https://github.com/dasunisenanayake25/MediCore.git'
+            }
+        }
+
+        stage('Terraform - Provision Azure VM') {
+            steps {
+                dir('terraform') {
+                    sh '''
+                        rm -f medicore_key medicore_key.pub
+                        ssh-keygen -t rsa -b 4096 -f medicore_key -N ""
+                        PUB_KEY=$(cat medicore_key.pub)
+                        terraform init
+                        terraform apply -auto-approve -var="ssh_public_key=${PUB_KEY}"
+                    '''
+                }
+            }
+        }
+
+        stage('Ansible - Deploy MediCore Containers') {
+            steps {
+                script {
+                    def vmIp = sh(script: "terraform -chdir=terraform output -raw vm_public_ip", returnStdout: true).trim()
+                    echo "Azure VM Public IP: ${vmIp}"
+
+                    writeFile file: 'ansible/hosts.ini', text: """[azure_vm]
+${vmIp} ansible_user=azureuser ansible_ssh_private_key_file=terraform/medicore_key ansible_ssh_common_args='-o StrictHostKeyChecking=no'
+"""
+                    sh '''
+                        chmod 600 terraform/medicore_key
+                        sleep 25
+                        ansible-playbook -i ansible/hosts.ini ansible/playbook.yml
+                    '''
+                    echo "===================================================="
+                    echo "MediCore Live URL: http://${vmIp}:8082"
+                    echo "===================================================="
+                }
+            }
+        }
+    }
+}
