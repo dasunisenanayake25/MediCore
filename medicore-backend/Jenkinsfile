@@ -1,75 +1,72 @@
 pipeline {
     agent { label 'rootless-docker' }
 
+    options {
+        timestamps()
+    }
+
+    environment {
+        DOCKERHUB_USER = 'dasuni25'
+    }
+
     stages {
         stage('Checkout') {
             steps {
                 git branch: 'main', url: 'https://github.com/dasunisenanayake25/MediCore.git'
             }
         }
-    }
 
-    options {
-        timestamps()
-        disableConcurrentBuilds()
-    }
-}
+        stage('CI - Build Docker Images') {
+            steps {
+                sh '''
+                    whoami
+                    docker context show
+                    sed -i 's/80:80/8082:80/g' docker-compose.yml
+                    docker compose build
+                '''
+            }
+        }
 
-environment {
-    COMPOSE_DOCKER_CLI_BUILD = '1'
-    DOCKER_BUILDKIT = '1'
-    FRONTEND_PORT = '8082'
-}
+        stage('Push 3 Images to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'DOCKER_HUB',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_PASS'
+                )]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
 
-stages {
-    stage('Checkout') {
-        steps {
-            git branch: 'main', url: 'https://github.com/dasunisenanayake25/MediCore.git'
+                        docker tag medicore-frontend:latest $DOCKERHUB_USER/medicore-frontend:latest
+                        docker push $DOCKERHUB_USER/medicore-frontend:latest
+
+                        docker tag medicore-backend:latest $DOCKERHUB_USER/medicore-backend:latest
+                        docker push $DOCKERHUB_USER/medicore-backend:latest
+
+                        docker pull mongo:7
+                        docker tag mongo:7 $DOCKERHUB_USER/medicore-db:latest
+                        docker push $DOCKERHUB_USER/medicore-db:latest
+
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('CD - Deploy Containers') {
+            steps {
+                sh '''
+                    docker compose down --remove-orphans
+                    docker compose up -d
+                    docker compose ps
+                '''
+            }
         }
     }
-}
 
-stage('Verify Environment') {
-    steps {
-    sh '''
-    whoami
-    docker context show
-    docker info | grep -i rootless || true
-    '''
-    }
-}
-
-stage('Build Docker Images') {
-    steps {
-        sh '''
-        docker build -t medicore-backend:latest ./medicore-backend
-        docker build -t medicore-frontend:latest ./medicorefrontend
-        '''
-    }
-}
-
-stage('Test Docker Compose Stack') {
-    steps {
-        sh '''
-        docker compose down --remove-orphans || true
-        docker compose up -d --build
-        docker compose ps
-        sleep 5
-        curl -I http://localhost:8082 || true
-        curl http://localhost:5000/api/health || true
-        '''
-    }
-}   
-
-
-post {
-    always {
-        sh 'docker compose down || true'
-    }
-    success {
-        echo 'MediCore CI pipeline completed successfully on Rootless Docker!'
-    }
-    failure {
-        echo 'CI pipeline failed. Please check console logs.'
+    post {
+        success {
+            echo 'All 3 Docker images built, pushed to Docker Hub, and deployed!'
+        }
     }
 }
