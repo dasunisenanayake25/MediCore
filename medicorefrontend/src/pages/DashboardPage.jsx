@@ -34,7 +34,7 @@ function DashboardPage({ navigate, user, setUser }) {
       <main className="container page-content">
         <div className="dash-hero-card">
           <p className="dash-eyebrow">HEALTHCARE MADE SIMPLE</p>
-          <h1>Book medical appointments with confidence.</h1>
+          <h1>medical appointments with confidence.</h1>
           <p className="dash-subtitle">
             MediCore helps patients quickly schedule visits with trusted doctors, explore available
             specialists, and manage appointments in one place.
