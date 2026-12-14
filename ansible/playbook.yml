@@ -1,18 +1,22 @@
 ---
 - name: Configure Azure VM and Deploy MediCore Containers
-  hosts: azure_vm
+  hosts: all
   become: yes
+  vars:
+    dockerhub_user: "{{ lookup('env', 'DOCKERHUB_USER') | default('dasuni25', true) }}"
+    image_tag: "{{ lookup('env', 'IMAGE_TAG') | default('latest', true) }}"
+    frontend_port: 8082
+
   tasks:
-    - name: Wait for any cloud-init / apt lock to release
+    - name: Wait for cloud-init / apt lock to release
       shell: while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do echo "Waiting for apt lock..."; sleep 3; done
       changed_when: false
 
-    - name: Update apt cache and install Docker & Git
+    - name: Update apt cache and install Docker & Docker Compose
       apt:
         name:
           - docker.io
           - docker-compose-v2
-          - git
         state: present
         update_cache: yes
       register: apt_result
@@ -26,44 +30,52 @@
         state: started
         enabled: yes
 
-    - name: Clone MediCore repository
-      git:
-        repo: "https://github.com/dasunisenanayake25/MediCore.git"
-        dest: /opt/medicore
-        version: main
-        force: yes
+    - name: Ensure MediCore deployment directory exists
+      file:
+        path: /opt/medicore
+        state: directory
+        mode: "0755"
 
-    - name: Configure environment for docker-compose with port 8082
+    - name: Copy docker-compose.yml to VM
+      copy:
+        src: "{{ playbook_dir }}/../docker-compose.yml"
+        dest: /opt/medicore/docker-compose.yml
+        mode: "0644"
+
+    - name: Configure environment for docker-compose on port 8082
       copy:
         dest: /opt/medicore/.env
+        mode: "0600"
         content: |
-          FRONTEND_PORT=8082
+          FRONTEND_PORT={{ frontend_port }}
           PORT=5000
+          IMAGE_TAG={{ image_tag }}
           MONGO_URI=mongodb://mongodb:27017/medicore_db
 
-    - name: Pull latest Docker Hub images and deploy containers
+    - name: Pull Docker Hub images and deploy containers
       shell: |
-        docker pull dasuni25/medicore-frontend:latest
-        docker pull dasuni25/medicore-backend:latest
-        docker pull dasuni25/medicore-db:latest
-        docker tag dasuni25/medicore-frontend:latest medicore-frontend:latest
-        docker tag dasuni25/medicore-backend:latest medicore-backend:latest
-        docker tag dasuni25/medicore-db:latest mongo:7
+        set -euo pipefail
+        docker pull "{{ dockerhub_user }}/medicore-frontend:{{ image_tag }}"
+        docker pull "{{ dockerhub_user }}/medicore-backend:{{ image_tag }}"
+        docker pull "{{ dockerhub_user }}/medicore-db:{{ image_tag }}"
+        docker tag "{{ dockerhub_user }}/medicore-frontend:{{ image_tag }}" "medicore-frontend:{{ image_tag }}"
+        docker tag "{{ dockerhub_user }}/medicore-backend:{{ image_tag }}" "medicore-backend:{{ image_tag }}"
+        docker tag "{{ dockerhub_user }}/medicore-db:{{ image_tag }}" "mongo:7"
         docker compose down --remove-orphans || true
-        docker compose up -d
+        docker compose up -d --no-build
       args:
         chdir: /opt/medicore
+        executable: /bin/bash
 
-    - name: Wait for MediCore frontend container to respond on port 8082
+    - name: Wait for MediCore API health endpoint via Nginx
       uri:
-        url: "http://localhost:8082"
+        url: "http://localhost:{{ frontend_port }}/api/health"
         status_code: 200
       register: health_check
       retries: 15
       delay: 4
       until: health_check.status == 200
-      ignore_errors: yes
 
     - name: Print MediCore Live Application URL
       debug:
-        msg: "MediCore is successfully running at http://{{ inventory_hostname }}:8082"
+        msg: "MediCore is successfully running at http://{{ inventory_hostname }}:{{ frontend_port }}"

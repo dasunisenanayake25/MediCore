@@ -2,3 +2,10 @@ node_modules/
 dist/
 .env
 *.log
+terraform/.terraform/
+terraform/tfplan
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*_key
+terraform/*_key.pub
+ansible/hosts.ini
