@@ -97,6 +97,7 @@ pipeline {
         stage('CD - Terraform Init') {
             steps {
                 script {
+                    sh 'rm -f "$TF_DIR/terraform.tfstate" "$TF_DIR/terraform.tfstate.backup" "$TF_DIR/.terraform/terraform.tfstate"'
                     withAzure {
                         tf("init -reconfigure " +
                            "-backend-config=resource_group_name=${params.TFSTATE_RG} " +
