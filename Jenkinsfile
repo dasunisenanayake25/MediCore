@@ -36,7 +36,6 @@ pipeline {
     }
 
     environment {
-        TF_IMAGE                  = 'hashicorp/terraform:1.17.2'
         TF_DIR                    = 'terraform'
         TF_IN_AUTOMATION          = 'true'
         TF_INPUT                  = 'false'
@@ -210,14 +209,7 @@ def withAzure(Closure body) {
 }
 
 def tfCmd(String args) {
-    return """
-        docker run --rm \\
-            -v "\$WORKSPACE:/work" -w "/work/\$TF_DIR" \\
-            -e TF_IN_AUTOMATION -e TF_INPUT \\
-            -e ARM_CLIENT_ID -e ARM_CLIENT_SECRET -e ARM_TENANT_ID -e ARM_SUBSCRIPTION_ID \\
-            -e TF_VAR_admin_cidrs -e TF_VAR_ssh_public_key \\
-            "\$TF_IMAGE" ${args}
-    """
+    return "terraform -chdir=\"\$TF_DIR\" ${args}"
 }
 
 def tf(String args) {
